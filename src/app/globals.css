@@ -15,6 +15,10 @@
 
   --font-mono: "Space Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --font-stamp: "Special Elite", "Space Mono", monospace;
+
+  /* Printable width of a receipt. 72mm suits 80mm thermal rolls; use 48mm
+     for 58mm rolls. */
+  --receipt-width: 72mm;
 }
 
 * {
@@ -130,4 +134,63 @@ button:focus-visible {
 .hljs-variable,
 .hljs-attribute {
   color: #5b6f2e;
+}
+
+/* Printing: lay a slip out like a thermal-printer receipt. Black ink only,
+   narrow column, code wrapped instead of scrolling, no screen chrome. */
+@media print {
+  @page {
+    margin: 4mm;
+  }
+
+  html,
+  body {
+    height: auto;
+    background: #fff !important;
+    color: #000;
+    padding: 0 !important;
+    margin: 0;
+  }
+
+  .receipt-root {
+    width: var(--receipt-width);
+    max-width: none;
+    margin: 0 auto;
+  }
+
+  .torn-edge {
+    display: none;
+  }
+
+  .wordmark span {
+    display: inline-block;
+    color: #000 !important;
+    border-color: #000 !important;
+    font-size: 18pt;
+  }
+
+  .receipt-card,
+  .receipt-card * {
+    color: #000 !important;
+    background: transparent !important;
+    border-color: #000 !important;
+  }
+
+  .receipt-card {
+    font-size: 9pt;
+  }
+
+  .paste-content {
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 8pt;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .receipt-qr svg {
+    width: 30mm;
+    height: 30mm;
+  }
 }

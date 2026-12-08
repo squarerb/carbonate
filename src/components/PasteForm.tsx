@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LANGUAGES } from "@/lib/languages";
-import { MAX_CONTENT_BYTES, formatBytes } from "@/lib/constants";
+import { MAX_CONTENT_BYTES, VIEW_LIMIT_OPTIONS, formatBytes } from "@/lib/constants";
+import { encryptPayload, generateKey } from "@/lib/e2e";
+import { saveVoidToken } from "@/lib/voidTokens";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 
 const HOME_SHORTCUTS = [
@@ -16,7 +18,8 @@ export function PasteForm() {
   const [title, setTitle] = useState("");
   const [language, setLanguage] = useState("plaintext");
   const [expiresIn, setExpiresIn] = useState("1w");
-  const [burnAfterRead, setBurnAfterRead] = useState(false);
+  const [maxViews, setMaxViews] = useState<number | null>(null);
+  const [encrypt, setEncrypt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,23 +44,29 @@ export function PasteForm() {
     setError(null);
     setSubmitting(true);
     try {
+      const cleanTitle = title.trim() || null;
+      // End-to-end: encrypt here, send only ciphertext, and keep the key in
+      // the link's #fragment, which browsers never send to the server.
+      const key = encrypt ? generateKey() : null;
+      const fields = key
+        ? {
+            content: await encryptPayload({ title: cleanTitle, language, content }, key),
+            encrypted: true,
+          }
+        : { content, title: cleanTitle, language };
+
       const res = await fetch("/api/pastes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          title: title.trim() || null,
-          language,
-          expiresIn,
-          burnAfterRead,
-        }),
+        body: JSON.stringify({ ...fields, expiresIn, maxViews }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || "Couldn't print that receipt.");
       }
-      const { id } = await res.json();
-      router.push(`/p/${id}`);
+      const { id, voidToken } = await res.json();
+      saveVoidToken(id, voidToken);
+      router.push(key ? `/p/${id}#${key}` : `/p/${id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setSubmitting(false);
@@ -152,15 +161,40 @@ export function PasteForm() {
         </label>
       </div>
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={burnAfterRead}
-          onChange={(e) => setBurnAfterRead(e.target.checked)}
-          className="accent-[var(--stamp-red)]"
-        />
-        Destroy after first read
-      </label>
+      <div className="grid grid-cols-2 gap-3 text-sm items-end">
+        <label className="flex flex-col gap-1">
+          <span className="text-[var(--ink-faint)]">Reads allowed</span>
+          <select
+            value={maxViews ?? ""}
+            onChange={(e) =>
+              setMaxViews(e.target.value ? Number(e.target.value) : null)
+            }
+            className="bg-transparent border-b-2 border-[var(--ink)]/30 pb-1 focus:border-[var(--carbon-blue)]"
+          >
+            <option value="">Unlimited</option>
+            {VIEW_LIMIT_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? "1 (burn after reading)" : `${n}, then destroy`}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex items-center gap-2 pb-1">
+          <input
+            type="checkbox"
+            checked={encrypt}
+            onChange={(e) => setEncrypt(e.target.checked)}
+            className="accent-[var(--carbon-blue)]"
+          />
+          <span>
+            Encrypt end-to-end
+            <span className="block text-xs text-[var(--ink-faint)]">
+              Even this server can&apos;t read it
+            </span>
+          </span>
+        </label>
+      </div>
 
       {error && (
         <p className="text-sm text-[var(--stamp-red)]" role="alert">

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ReceiptShell } from "@/components/ReceiptShell";
 
 export default function NotFound() {
@@ -14,12 +15,12 @@ export default function NotFound() {
           Nothing&apos;s filed under this number. The page you&apos;re
           looking for doesn&apos;t exist.
         </p>
-        <a
+        <Link
           href="/"
           className="inline-block mt-5 border-2 border-[var(--ink)] px-4 py-2 text-sm hover:bg-[var(--ink)] hover:text-[var(--paper)] transition-colors"
         >
           Back to the counter
-        </a>
+        </Link>
       </div>
     </ReceiptShell>
   );
