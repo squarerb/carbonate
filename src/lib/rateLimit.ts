@@ -24,7 +24,6 @@ interface Bucket {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var __carbonateRateLimit: Map<string, Bucket> | undefined;
 }
 
@@ -44,14 +43,44 @@ function purgeStale(buckets: Map<string, Bucket>, now: number) {
   }
 }
 
+function trustedProxyHops(): number {
+  // Read per call (not at module load) so tests can vary it.
+  const raw = process.env.CARBONATE_TRUSTED_PROXY_HOPS?.trim();
+  const parsed = Number(raw);
+  return raw && Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
+}
+
+/**
+ * Works out the client IP from proxy headers.
+ *
+ * Each proxy appends the address it received the request from to the right
+ * of X-Forwarded-For, so anything a client puts in the header itself ends up
+ * on the left. Trusting the leftmost entry lets a client pick any IP and dodge
+ * the rate limit. Instead, count CARBONATE_TRUSTED_PROXY_HOPS entries from the
+ * right (default 1: a single reverse proxy or platform load balancer).
+ *
+ * Next.js doesn't expose the socket address, so with 0 hops (no proxy) there
+ * is no trustworthy IP and every request shares one bucket.
+ */
 export function getClientIp(req: NextRequest): string {
+  const hops = trustedProxyHops();
+  if (hops === 0) return "unknown";
+
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
-    return forwarded.split(",")[0].trim();
+    const chain = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (chain.length > 0) {
+      return chain[Math.max(0, chain.length - hops)];
+    }
   }
-  const realIp = req.headers.get("x-real-ip");
+
+  // nginx-style proxies set X-Real-IP themselves, overwriting any client value.
+  const realIp = req.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
-  // No proxy headers available (e.g. plain local dev) — treat as one shared bucket.
+
   return "unknown";
 }
 

@@ -1,10 +1,19 @@
-import hljs from "highlight.js";
-import { readAndMaybeConsume } from "@/lib/db";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { peekPaste, viewsLeft } from "@/lib/db";
+import { highlight } from "@/lib/highlight";
 import { languageLabel } from "@/lib/languages";
 import { ReceiptShell, DottedRule } from "@/components/ReceiptShell";
-import { CopyButton } from "@/components/CopyButton";
-import { CopyLinkButton } from "@/components/CopyLinkButton";
-import { PasteViewShortcuts } from "@/components/PasteViewShortcuts";
+import { MetaRow } from "@/components/MetaRow";
+import { PasteBody } from "@/components/PasteBody";
+import { BurnReveal } from "@/components/BurnReveal";
+import { OpenedSlip } from "@/components/OpenedSlip";
+import { VoidButton } from "@/components/VoidButton";
+
+// Slips are shared by link, not meant to be found by search engines.
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 function formatTimestamp(ms: number): string {
   return new Date(ms).toLocaleString("en-US", {
@@ -13,24 +22,15 @@ function formatTimestamp(ms: number): string {
   });
 }
 
-function highlight(content: string, language: string | null): string {
-  if (language && language !== "plaintext" && hljs.getLanguage(language)) {
-    return hljs.highlight(content, { language }).value;
-  }
-  const escaped = content
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return escaped;
-}
-
 export default async function PastePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const paste = readAndMaybeConsume(id);
+  // Never use up a view here: a GET can come from a link-preview bot or a
+  // prefetch. View-limited slips are opened only by the Reveal button's action.
+  const paste = peekPaste(id);
 
   if (!paste) {
     return (
@@ -43,101 +43,97 @@ export default async function PastePage({
             VOID
           </p>
           <p className="text-sm text-[var(--ink-faint)]">
-            This slip doesn&apos;t exist anymore — it either expired or was
-            already read once and destroyed.
+            This slip doesn&apos;t exist anymore. It expired, used up its
+            reads, or was voided by whoever printed it.
           </p>
-          <a
+          <Link
             href="/"
-            className="inline-block mt-5 border-2 border-[var(--ink)] px-4 py-2 text-sm hover:bg-[var(--ink)] hover:text-[var(--paper)] transition-colors"
+            className="inline-block mt-5 border-2 border-[var(--ink)] px-4 py-2 text-sm hover:bg-[var(--ink)] hover:text-[var(--paper)] transition-colors print:hidden"
           >
             Print a new one
-          </a>
+          </Link>
         </div>
       </ReceiptShell>
     );
   }
 
-  const expiryLine = paste.burnAfterRead
-    ? "single read — this copy is now destroyed"
-    : paste.expiresAt
-      ? `valid until ${formatTimestamp(paste.expiresAt)}`
-      : "does not expire";
+  const left = viewsLeft(paste);
+  const sealed = left !== null;
+  // Title and language are shown up here only when the server can see them
+  // and the slip isn't sealed (a sealed slip's title stays hidden from
+  // link-preview bots until it's revealed).
+  const showMetaHere = !sealed && !paste.encrypted;
 
-  const highlighted = highlight(paste.content, paste.language);
-  const lineCount = paste.content.split("\n").length;
-  const rawUrl = `/api/pastes/${paste.id}/raw`;
+  const statusLine =
+    left === null
+      ? paste.expiresAt
+        ? `valid until ${formatTimestamp(paste.expiresAt)}`
+        : "does not expire"
+      : left === 1
+        ? paste.maxViews === 1
+          ? "single read — destroyed once revealed"
+          : "1 read left — destroyed once revealed"
+        : `${left} of ${paste.maxViews} reads left`;
 
   return (
     <ReceiptShell
       footer={
-        <a href="/" className="underline underline-offset-2">
+        <Link href="/" className="underline underline-offset-2">
           Print a new one
-        </a>
+        </Link>
       }
     >
-      <PasteViewShortcuts content={paste.content} rawUrl={rawUrl} />
       <div className="text-sm">
-        <div className="flex items-baseline justify-between gap-4">
-          <span className="text-[var(--ink-faint)]">No.</span>
-          <span className="font-bold tracking-wide">{paste.id}</span>
-        </div>
-        {paste.title && (
-          <div className="flex items-baseline justify-between gap-4">
-            <span className="text-[var(--ink-faint)]">label</span>
-            <span className="text-right">{paste.title}</span>
-          </div>
+        <MetaRow label="No." className="font-bold tracking-wide">
+          {paste.id}
+        </MetaRow>
+        {showMetaHere && paste.title && <MetaRow label="label">{paste.title}</MetaRow>}
+        <MetaRow label="printed">{formatTimestamp(paste.createdAt)}</MetaRow>
+        {showMetaHere && (
+          <MetaRow label="lang">{languageLabel(paste.language)}</MetaRow>
         )}
-        <div className="flex items-baseline justify-between gap-4">
-          <span className="text-[var(--ink-faint)]">printed</span>
-          <span>{formatTimestamp(paste.createdAt)}</span>
-        </div>
-        <div className="flex items-baseline justify-between gap-4">
-          <span className="text-[var(--ink-faint)]">lang</span>
-          <span>{languageLabel(paste.language)}</span>
-        </div>
-        <div className="flex items-baseline justify-between gap-4">
-          <span className="text-[var(--ink-faint)]">status</span>
-          <span
-            className={
-              paste.burnAfterRead ? "text-[var(--stamp-red)]" : undefined
-            }
-          >
-            {expiryLine}
-          </span>
-        </div>
+        {paste.encrypted && (
+          <MetaRow label="sealed" className="text-[var(--carbon-blue)]">
+            end-to-end encrypted
+          </MetaRow>
+        )}
+        <MetaRow
+          label="status"
+          className={sealed ? "text-[var(--stamp-red)]" : undefined}
+        >
+          {statusLine}
+        </MetaRow>
+        {sealed && paste.expiresAt && (
+          <MetaRow label="expires">{formatTimestamp(paste.expiresAt)}</MetaRow>
+        )}
       </div>
+
+      <VoidButton id={paste.id} />
 
       <DottedRule />
 
-      <pre
-        tabIndex={0}
-        aria-label="Paste content"
-        className="overflow-x-auto text-xs sm:text-sm leading-relaxed bg-[var(--paper-dim)] p-3 border border-[var(--ink)]/20"
-      >
-        <code
-          className="hljs"
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: highlighted }}
+      {sealed ? (
+        // The content is deliberately not in this HTML: only the reveal
+        // action sends it, and that uses up a read.
+        <BurnReveal id={paste.id} viewsLeft={left} encrypted={paste.encrypted} />
+      ) : paste.encrypted ? (
+        <OpenedSlip
+          slip={{
+            title: null,
+            language: null,
+            content: paste.content,
+            highlighted: null,
+            encrypted: true,
+            viewsLeft: null,
+          }}
         />
-      </pre>
-
-      <DottedRule />
-
-      <div className="flex items-center justify-between gap-3 text-xs text-[var(--ink-faint)] flex-wrap">
-        <span>{lineCount} lines</span>
-        <div className="flex gap-2 flex-wrap">
-          <CopyLinkButton />
-          <CopyButton text={paste.content} />
-          <a
-            href={rawUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="border-2 border-[var(--ink)] px-3 py-1.5 text-sm hover:bg-[var(--ink)] hover:text-[var(--paper)] transition-colors"
-          >
-            Raw
-          </a>
-        </div>
-      </div>
+      ) : (
+        <PasteBody
+          content={paste.content}
+          highlighted={highlight(paste.content, paste.language)}
+          rawUrl={`/api/pastes/${paste.id}/raw`}
+        />
+      )}
     </ReceiptShell>
   );
 }

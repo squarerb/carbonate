@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPaste, readAndMaybeConsume } from "@/lib/db";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  consumeView,
+  createPaste,
+  peekPaste,
+  viewsLeft,
+  voidPaste,
+} from "@/lib/db";
 
 function makePaste(overrides: Partial<Parameters<typeof createPaste>[0]> = {}) {
   return createPaste({
@@ -8,27 +14,30 @@ function makePaste(overrides: Partial<Parameters<typeof createPaste>[0]> = {}) {
     content: overrides.content ?? "hello world",
     language: overrides.language ?? "plaintext",
     expiresIn: overrides.expiresIn ?? "never",
-    burnAfterRead: overrides.burnAfterRead ?? false,
+    maxViews: overrides.maxViews ?? null,
+    encrypted: overrides.encrypted,
+    voidToken: overrides.voidToken,
   });
 }
 
-describe("createPaste / readAndMaybeConsume", () => {
+describe("createPaste / peekPaste / consumeView", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it("stores and returns a paste unchanged", () => {
     const created = makePaste({ content: "console.log(1)", language: "javascript" });
-    const fetched = readAndMaybeConsume(created.id);
+    const fetched = peekPaste(created.id);
 
-    expect(fetched).not.toBeNull();
     expect(fetched?.content).toBe("console.log(1)");
     expect(fetched?.language).toBe("javascript");
-    expect(fetched?.burnAfterRead).toBe(false);
+    expect(fetched?.maxViews).toBeNull();
+    expect(fetched?.encrypted).toBe(false);
   });
 
   it("returns null for an ID that was never created", () => {
-    expect(readAndMaybeConsume("NOPE-0000")).toBeNull();
+    expect(peekPaste("NOPE-0000")).toBeNull();
+    expect(consumeView("NOPE-0000")).toBeNull();
   });
 
   it("a never-expiring paste survives an arbitrary amount of time", () => {
@@ -38,32 +47,77 @@ describe("createPaste / readAndMaybeConsume", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 365 * 24 * 60 * 60 * 1000); // +1 year
 
-    expect(readAndMaybeConsume(created.id)).not.toBeNull();
+    expect(peekPaste(created.id)).not.toBeNull();
   });
 
-  it("an expired paste is treated as missing and gets purged", () => {
-    const created = makePaste({ expiresIn: "1h" });
+  it("an expired paste is treated as missing by both reads", () => {
+    const a = makePaste({ expiresIn: "1h" });
+    const b = makePaste({ expiresIn: "1h", maxViews: 3 });
 
     vi.useFakeTimers();
-    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000); // +2 hours, past the 1h expiry
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000); // past the 1h expiry
 
-    expect(readAndMaybeConsume(created.id)).toBeNull();
+    expect(peekPaste(a.id)).toBeNull();
+    expect(consumeView(b.id)).toBeNull();
   });
 
-  it("a burn-after-read paste is readable exactly once", () => {
-    const created = makePaste({ content: "burn me", burnAfterRead: true });
+  it("a one-read paste is readable exactly once", () => {
+    const created = makePaste({ content: "burn me", maxViews: 1 });
 
-    const firstRead = readAndMaybeConsume(created.id);
-    expect(firstRead?.content).toBe("burn me");
+    const first = consumeView(created.id);
+    expect(first?.content).toBe("burn me");
+    expect(first && viewsLeft(first)).toBe(0);
 
-    const secondRead = readAndMaybeConsume(created.id);
-    expect(secondRead).toBeNull();
+    expect(consumeView(created.id)).toBeNull();
   });
 
-  it("a normal (non-burn) paste can be read multiple times", () => {
-    const created = makePaste({ burnAfterRead: false });
+  it("a view-limited paste counts down, then is destroyed", () => {
+    const created = makePaste({ maxViews: 3 });
 
-    expect(readAndMaybeConsume(created.id)).not.toBeNull();
-    expect(readAndMaybeConsume(created.id)).not.toBeNull();
+    expect(viewsLeft(consumeView(created.id)!)).toBe(2);
+    expect(viewsLeft(peekPaste(created.id)!)).toBe(2);
+    expect(viewsLeft(consumeView(created.id)!)).toBe(1);
+    expect(viewsLeft(consumeView(created.id)!)).toBe(0);
+    expect(peekPaste(created.id)).toBeNull();
+  });
+
+  it("an unlimited paste is never used up", () => {
+    const created = makePaste();
+    for (let i = 0; i < 5; i++) {
+      expect(consumeView(created.id)?.views).toBe(0);
+    }
+    expect(peekPaste(created.id)).not.toBeNull();
+  });
+
+  it("peekPaste never uses up a view", () => {
+    const created = makePaste({ content: "still here", maxViews: 1 });
+
+    expect(peekPaste(created.id)?.content).toBe("still here");
+    expect(peekPaste(created.id)?.content).toBe("still here");
+    expect(consumeView(created.id)?.content).toBe("still here");
+    expect(peekPaste(created.id)).toBeNull();
+  });
+});
+
+describe("voidPaste", () => {
+  it("deletes a paste given its void token", () => {
+    const created = makePaste({ voidToken: "secret-token" });
+    expect(voidPaste(created.id, "secret-token")).toBe("voided");
+    expect(peekPaste(created.id)).toBeNull();
+  });
+
+  it("refuses a wrong token and leaves the paste alone", () => {
+    const created = makePaste({ voidToken: "secret-token" });
+    expect(voidPaste(created.id, "wrong-token")).toBe("forbidden");
+    expect(peekPaste(created.id)).not.toBeNull();
+  });
+
+  it("refuses pastes created without a token", () => {
+    const created = makePaste();
+    expect(voidPaste(created.id, "anything")).toBe("forbidden");
+  });
+
+  it("reports a missing paste", () => {
+    expect(voidPaste("NOPE-0000", "anything")).toBe("not_found");
   });
 });

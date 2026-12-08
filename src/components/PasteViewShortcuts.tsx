@@ -4,20 +4,28 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 
-const VIEW_SHORTCUTS = [
-  { keys: ["C"], description: "Copy content" },
-  { keys: ["L"], description: "Copy link" },
-  { keys: ["R"], description: "Open raw" },
-  { keys: ["N"], description: "New paste" },
-];
+const COPY_SHORTCUT = { keys: ["C"], description: "Copy content" };
+const LINK_SHORTCUT = { keys: ["L"], description: "Copy link" };
+const RAW_SHORTCUT = { keys: ["R"], description: "Open raw" };
+const PRINT_SHORTCUT = { keys: ["P"], description: "Print receipt" };
+const NEW_SHORTCUT = { keys: ["N"], description: "New paste" };
 
 export function PasteViewShortcuts({
   content,
   rawUrl,
+  linkAlive = true,
 }: {
   content: string;
-  rawUrl: string;
+  rawUrl?: string;
+  linkAlive?: boolean;
 }) {
+  const shortcuts = [
+    COPY_SHORTCUT,
+    ...(linkAlive ? [LINK_SHORTCUT] : []),
+    ...(rawUrl ? [RAW_SHORTCUT] : []),
+    PRINT_SHORTCUT,
+    NEW_SHORTCUT,
+  ];
   const router = useRouter();
   const [flash, setFlash] = useState<string | null>(null);
 
@@ -48,6 +56,7 @@ export function PasteViewShortcuts({
           }
           break;
         case "l":
+          if (!linkAlive) break;
           e.preventDefault();
           try {
             await navigator.clipboard.writeText(window.location.href);
@@ -57,8 +66,13 @@ export function PasteViewShortcuts({
           }
           break;
         case "r":
+          if (!rawUrl) break;
           e.preventDefault();
           window.open(rawUrl, "_blank", "noopener,noreferrer");
+          break;
+        case "p":
+          e.preventDefault();
+          window.print();
           break;
         case "n":
           e.preventDefault();
@@ -69,7 +83,7 @@ export function PasteViewShortcuts({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [content, rawUrl, router]);
+  }, [content, rawUrl, linkAlive, router]);
 
   useEffect(() => {
     if (!flash) return;
@@ -79,11 +93,11 @@ export function PasteViewShortcuts({
 
   return (
     <>
-      <ShortcutsHelp shortcuts={VIEW_SHORTCUTS} />
+      <ShortcutsHelp shortcuts={shortcuts} />
       {flash && (
         <div
           role="status"
-          className="fixed top-16 right-4 z-50 text-xs bg-[var(--ink)] text-[var(--paper)] px-3 py-1.5"
+          className="fixed top-16 right-4 z-50 print:hidden text-xs bg-[var(--ink)] text-[var(--paper)] px-3 py-1.5"
         >
           {flash}
         </div>

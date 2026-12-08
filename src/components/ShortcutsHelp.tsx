@@ -32,7 +32,7 @@ export function ShortcutsHelp({ shortcuts }: { shortcuts: Shortcut[] }) {
   }, [open]);
 
   return (
-    <div ref={panelRef} className="fixed top-4 right-4 z-50 text-left">
+    <div ref={panelRef} className="fixed top-4 right-4 z-50 text-left print:hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
